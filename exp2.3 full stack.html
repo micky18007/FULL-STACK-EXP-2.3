@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive SVG Drawing Tool</title>
+  <style>
+    :root { --bg:#0f172a; --panel:#111827; --muted:#1f2937; --text:#e5e7eb; --accent:#60a5fa; }
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(180deg, var(--bg), #0b1228);color:var(--text);font-family:Inter,system-ui,Segoe UI,Roboto,Arial,sans-serif}
+    header{position:sticky;top:0;background:rgba(17,24,39,.9);backdrop-filter:blur(6px);border-bottom:1px solid #222}
+    .wrap{max-width:1200px;margin:0 auto;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .title{font-weight:700;letter-spacing:.3px}
+    .badge{padding:2px 8px;border-radius:999px;background:#0b1228;border:1px solid #22304a;font-size:12px}
+    .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    .btn{display:inline-flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;border:1px solid #263248;background:#0e1530;color:var(--text);cursor:pointer;user-select:none}
+    .btn[aria-pressed="true"], .btn.primary{border-color:var(--accent);box-shadow:0 0 0 2px rgba(96,165,250,.15) inset}
+    .btn:disabled{opacity:.5;cursor:not-allowed}
+    .seg{display:flex;border:1px solid #263248;border-radius:12px;overflow:hidden}
+    .seg .btn{border:0;border-right:1px solid #263248;border-radius:0;background:#0b1228}
+    .seg .btn:last-child{border-right:0}
+    .spacer{flex:1}
+    .panel{max-width:1200px;margin:12px auto;padding:12px}
+    .stage{background:#0b1228;border:1px solid #263248;border-radius:16px;overflow:hidden}
+    .stage header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:#0e1530;border-bottom:1px solid #263248;position:static}
+    .stage .coords{font-feature-settings:"tnum" 1;letter-spacing:.3px;opacity:.8}
+    .canvas-wrap{position:relative}
+    svg{display:block;width:100%;height:70vh;background:#0b1228;cursor:crosshair}
+    .hint{opacity:.8;font-size:12px}
+    .footer{max-width:1200px;margin:12px auto 24px;padding:0 12px;color:#9ca3af}
+    .kbd{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;padding:2px 6px;border:1px solid #344055;border-radius:6px;background:#0b1228;color:#d1d5db}
+    /* Tooltip */
+    .tip{position:relative}
+    .tip:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);white-space:nowrap;padding:4px 8px;border-radius:6px;background:#111827;border:1px solid #263248;color:#e5e7eb;font-size:12px;pointer-events:none}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="title">Interactive SVG Drawing Tool</div>
+      <span class="badge">Mouse events · Undo/Redo · Grid/Snap · Export</span>
+      <div class="spacer"></div>
+      <div class="toolbar">
+        <div class="seg" role="tablist" aria-label="Tools">
+          <button class="btn tip" data-tool="select" data-tip="Select (move/drag soon)" aria-pressed="false">Select</button>
+          <button class="btn tip" data-tool="pen" data-tip="Freehand Path (P)" aria-pressed="true">Pen</button>
+          <button class="btn tip" data-tool="line" data-tip="Line (L)" aria-pressed="false">Line</button>
+          <button class="btn tip" data-tool="rect" data-tip="Rectangle (R)" aria-pressed="false">Rect</button>
+          <button class="btn tip" data-tool="ellipse" data-tip="Ellipse (E)" aria-pressed="false">Ellipse</button>
+        </div>
+        <label class="btn tip" data-tip="Stroke color">
+          Stroke <input id="strokeColor" type="color" value="#60a5fa" style="background:transparent;border:0;cursor:pointer"/>
+        </label>
+        <label class="btn tip" data-tip="Fill color (for shapes)">
+          Fill <input id="fillColor" type="color" value="#00000000" style="background:transparent;border:0;cursor:pointer"/>
+        </label>
+        <label class="btn tip" data-tip="Stroke width">
+          Width <input id="strokeWidth" type="number" min="1" max="20" value="3" style="width:64px;background:#0b1228;border:1px solid #263248;color:var(--text);border-radius:6px;padding:4px"/>
+        </label>
+        <label class="btn tip" data-tip="Toggle snap to grid (G)">
+          <input id="snapToggle" type="checkbox" checked/> Snap
+        </label>
+        <label class="btn tip" data-tip="Grid size in pixels">
+          Grid <input id="gridSize" type="number" min="4" max="100" value="16" style="width:64px;background:#0b1228;border:1px solid #263248;color:var(--text);border-radius:6px;padding:4px"/>
+        </label>
+        <button id="undoBtn" class="btn tip" data-tip="Undo (Ctrl/⌘+Z)">Undo</button>
+        <button id="redoBtn" class="btn tip" data-tip="Redo (Ctrl/⌘+Y / Shift+Z)">Redo</button>
+        <button id="clearBtn" class="btn tip" data-tip="Clear canvas">Clear</button>
+        <button id="downloadBtn" class="btn primary tip" data-tip="Download SVG">Download</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="panel">
+    <section class="stage">
+      <header>
+        <div class="coords" id="coordReadout">x: –, y: –</div>
+        <div class="hint">Hold <span class="kbd">Shift</span> to constrain lines to 0°/45°/90°</div>
+      </header>
+      <div class="canvas-wrap">
+        <!-- SVG with grid pattern -->
+        <svg id="svg" viewBox="0 0 1200 800" xmlns="http://www.w3.org/2000/svg" tabindex="0">
+          <defs>
+            <pattern id="gridPattern" width="16" height="16" patternUnits="userSpaceOnUse">
+              <rect width="16" height="16" fill="#0b1228"/>
+              <path d="M16 0H0 M0 16V0" stroke="#1f2a44" stroke-width="1"/>
+            </pattern>
+          </defs>
+          <rect id="gridBg" x="0" y="0" width="100%" height="100%" fill="url(#gridPattern)"/>
+          <g id="drawLayer"></g>
+        </svg>
+      </div>
+    </section>
+  </main>
+
+  <div class="footer">
+    Tips: Press <span class="kbd">P</span>/<span class="kbd">L</span>/<span class="kbd">R</span>/<span class="kbd">E</span> to change tools. Toggle snap with <span class="kbd">G</span>. Undo/Redo with <span class="kbd">Ctrl/⌘+Z</span> and <span class="kbd">Ctrl/⌘+Y</span> (or <span class="kbd">Shift+Z</span>).
+  </div>
+
+  <script>
+    const svg = document.getElementById('svg');
+    const drawLayer = document.getElementById('drawLayer');
+    const coordReadout = document.getElementById('coordReadout');
+
+    // UI controls
+    const toolButtons = [...document.querySelectorAll('[data-tool]')];
+    const strokeColor = document.getElementById('strokeColor');
+    const fillColor = document.getElementById('fillColor');
+    const strokeWidth = document.getElementById('strokeWidth');
+    const snapToggle = document.getElementById('snapToggle');
+    const gridSizeInput = document.getElementById('gridSize');
+    const undoBtn = document.getElementById('undoBtn');
+    const redoBtn = document.getElementById('redoBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const gridPattern = document.getElementById('gridPattern');
+
+    let state = {
+      tool: 'pen',
+      drawing: false,
+      start: null,
+      currentEl: null,
+      pathData: [],
+      history: [],
+      future: []
+    };
+
+    function setTool(t){
+      state.tool = t;
+      toolButtons.forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.tool===t)));
+    }
+    toolButtons.forEach(btn=>btn.addEventListener('click', ()=>setTool(btn.dataset.tool)));
+
+    // Grid size / pattern update
+    function updateGridSize(){
+      const size = Math.max(4, Math.min(100, Number(gridSizeInput.value)||16));
+      gridPattern.setAttribute('width', size);
+      gridPattern.setAttribute('height', size);
+      gridPattern.querySelector('rect').setAttribute('width', size);
+      gridPattern.querySelector('rect').setAttribute('height', size);
+      gridPattern.querySelector('path').setAttribute('d', `M${size} 0H0 M0 ${size}V0`);
+    }
+    gridSizeInput.addEventListener('change', updateGridSize);
+    updateGridSize();
+
+    function getMousePos(evt){
+      const pt = svg.createSVGPoint();
+      pt.x = evt.clientX; pt.y = evt.clientY;
+      const ctm = svg.getScreenCTM().inverse();
+      const { x, y } = pt.matrixTransform(ctm);
+      return maybeSnap({x, y});
+    }
+    function maybeSnap(p){
+      if(!snapToggle.checked) return p;
+      const gs = Math.max(1, Number(gridSizeInput.value)||16);
+      return { x: Math.round(p.x/gs)*gs, y: Math.round(p.y/gs)*gs };
+    }
+
+    function updateCoords(evt){
+      const {x,y} = getMousePos(evt);
+      coordReadout.textContent = `x: ${Math.round(x)}, y: ${Math.round(y)}`;
+    }
+
+    function pushHistory(){
